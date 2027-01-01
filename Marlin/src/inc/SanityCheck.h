@@ -359,6 +359,13 @@ static_assert(COUNT(arm) == LOGICAL_AXES, "AXIS_RELATIVE_MODES must contain " _L
   #endif
 #endif
 
+#if ENABLED(SOFT_ENDSTOPS_REPORT_CLAMP) && !HAS_SOFTWARE_ENDSTOPS
+  #error "SOFT_ENDSTOPS_REPORT_CLAMP requires MIN_SOFTWARE_ENDSTOPS or MAX_SOFTWARE_ENDSTOPS."
+#endif
+#if ENABLED(SOFT_ENDSTOPS_REPORT_CLAMP_STATUS) && !HAS_STATUS_MESSAGE
+  #error "SOFT_ENDSTOPS_REPORT_CLAMP_STATUS requires an LCD with a status line."
+#endif
+
 #if ALL(ENDSTOPPULLUPS, ENDSTOPPULLDOWNS)
   #error "Enable only one of ENDSTOPPULLUPS or ENDSTOPPULLDOWNS."
 #elif ALL(FIL_RUNOUT_PULLUP, FIL_RUNOUT_PULLDOWN)
@@ -901,6 +908,14 @@ static_assert(COUNT(arm) == LOGICAL_AXES, "AXIS_RELATIVE_MODES must contain " _L
     #error "MIXING_EXTRUDER is incompatible with DISABLE_OTHER_EXTRUDERS."
   #elif HAS_FILAMENT_RUNOUT_DISTANCE
     #error "MIXING_EXTRUDER is incompatible with FILAMENT_RUNOUT_DISTANCE_MM."
+  #elif ENABLED(MIXING_VTOOLS_IN_EEPROM) && DISABLED(EEPROM_SETTINGS)
+    #error "MIXING_VTOOLS_IN_EEPROM requires EEPROM_SETTINGS."
+  #elif ENABLED(GRADIENT_MIX_IN_EEPROM) && DISABLED(EEPROM_SETTINGS)
+    #error "GRADIENT_MIX_IN_EEPROM requires EEPROM_SETTINGS."
+  #elif ENABLED(MIXING_LOCK_SINGLE_VTOOLS) && MIXING_VIRTUAL_TOOLS <= MIXING_STEPPERS
+    #error "MIXING_LOCK_SINGLE_VTOOLS requires MIXING_VIRTUAL_TOOLS greater than MIXING_STEPPERS."
+  #elif ALL(MIXING_LOCK_SINGLE_VTOOLS, DIRECT_MIXING_IN_G1)
+    #error "MIXING_LOCK_SINGLE_VTOOLS is incompatible with DIRECT_MIXING_IN_G1, which stores its mix in the active V-tool."
   #endif
 #endif
 
@@ -1159,9 +1174,37 @@ static_assert(COUNT(arm) == LOGICAL_AXES, "AXIS_RELATIVE_MODES must contain " _L
 static_assert(NUM_SERVOS <= NUM_SERVO_PLUGS, "NUM_SERVOS (or some servo index) is too large. The selected board only has " STRINGIFY(NUM_SERVO_PLUGS) " servos.");
 
 /**
+ * Pen Changer requirements
+ */
+#if ENABLED(PEN_CHANGER)
+  #if HAS_EXTRUDERS
+    #error "PEN_CHANGER requires EXTRUDERS 0."
+  #elif IS_KINEMATIC
+    #error "PEN_CHANGER requires Cartesian or CoreXY motion."
+  #elif NUM_SERVOS <= PEN_CHANGER_SERVO_NR
+    #error "NUM_SERVOS must be greater than PEN_CHANGER_SERVO_NR."
+  #elif ENABLED(DEACTIVATE_SERVOS_AFTER_MOVE)
+    #error "PEN_CHANGER is incompatible with DEACTIVATE_SERVOS_AFTER_MOVE. The servo must hold the pen up."
+  #elif !WITHIN(PEN_CHANGER_PENS, 1, 16)
+    #error "PEN_CHANGER_PENS must be from 1 to 16."
+  #endif
+  static_assert(CAT(PEN_CHANGER_DOCK_AXIS, _AXIS) == X_AXIS || CAT(PEN_CHANGER_DOCK_AXIS, _AXIS) == Y_AXIS, "PEN_CHANGER_DOCK_AXIS must be X or Y.");
+  static_assert(WITHIN(PEN_CHANGER_DOCK_POS,
+    CAT(PEN_CHANGER_DOCK_AXIS, _AXIS) == X_AXIS ? X_MIN_POS : Y_MIN_POS,
+    CAT(PEN_CHANGER_DOCK_AXIS, _AXIS) == X_AXIS ? X_MAX_POS : Y_MAX_POS), "PEN_CHANGER_DOCK_POS is outside the travel limits.");
+  // G28 must first move away from the dock, then along it
+  static_assert((CAT(PEN_CHANGER_DOCK_AXIS, _AXIS) == X_AXIS ? X_HOME_DIR : Y_HOME_DIR)
+    == (PEN_CHANGER_DOCK_POS < 0.5f * (CAT(PEN_CHANGER_DOCK_AXIS, _AXIS) == X_AXIS ? X_MIN_POS + X_MAX_POS : Y_MIN_POS + Y_MAX_POS) ? 1 : -1),
+    "PEN_CHANGER requires the dock axis to home away from the dock.");
+  static_assert(DISABLED(QUICK_HOME), "PEN_CHANGER is incompatible with QUICK_HOME, which moves along the dock.");
+  static_assert(CAT(PEN_CHANGER_DOCK_AXIS, _AXIS) == X_AXIS || ENABLED(HOME_Y_BEFORE_X), "PEN_CHANGER with a dock on the Y axis requires HOME_Y_BEFORE_X.");
+  static_assert(CAT(PEN_CHANGER_DOCK_AXIS, _AXIS) == Y_AXIS || DISABLED(HOME_Y_BEFORE_X), "PEN_CHANGER with a dock on the X axis is incompatible with HOME_Y_BEFORE_X.");
+#endif
+
+/**
  * Servo deactivation depends on servo endstops, switching nozzle, or switching extruder
  */
-#if ENABLED(DEACTIVATE_SERVOS_AFTER_MOVE) && NONE(HAS_Z_SERVO_PROBE, POLARGRAPH) && !defined(SWITCHING_NOZZLE_SERVO_NR) && !defined(SWITCHING_EXTRUDER_SERVO_NR) && !defined(SWITCHING_TOOLHEAD_SERVO_NR) && !defined(MAG_MOUNTED_PROBE_SERVO_NR)
+#if ENABLED(DEACTIVATE_SERVOS_AFTER_MOVE) && NONE(HAS_Z_SERVO_PROBE, POLARGRAPH) && !defined(SWITCHING_NOZZLE_SERVO_NR) && !defined(SWITCHING_EXTRUDER_SERVO_NR) && !defined(SWITCHING_TOOLHEAD_SERVO_NR) && !defined(MAG_MOUNTED_PROBE_SERVO_NR) && DISABLED(PEN_CHANGER)
   #error "Z_PROBE_SERVO_NR, switching nozzle, switching toolhead, switching extruder, or POLARGRAPH is required for DEACTIVATE_SERVOS_AFTER_MOVE."
 #endif
 
@@ -3289,6 +3332,8 @@ static_assert(NUM_SERVOS <= NUM_SERVO_PLUGS, "NUM_SERVOS (or some servo index) i
     #error "Either disable SDCARD_READONLY or disable SDCARD_EEPROM_EMULATION."
   #elif ENABLED(EXPORT_ACTIVE_SETTINGS)
     #error "Either disable SDCARD_READONLY or disable EXPORT_ACTIVE_SETTINGS."
+  #elif ENABLED(MEDIA_FORMAT)
+    #error "Either disable SDCARD_READONLY or disable MEDIA_FORMAT."
   #endif
 #endif
 
@@ -4811,7 +4856,7 @@ static_assert(_PLUS_TEST(3), "DEFAULT_MAX_ACCELERATION values must be positive."
  * Sanity Check for Slim LCD Menus and Probe Offset Wizard
  */
 #if ALL(SLIM_LCD_MENUS, PROBE_OFFSET_WIZARD)
-  #error "SLIM_LCD_MENUS disables 'Advanced Settings > Probe Offsets > PROBE_OFFSET_WIZARD.'"
+  #error "SLIM_LCD_MENUS is incompatible with PROBE_OFFSET_WIZARD."
 #endif
 
 /**
